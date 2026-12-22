@@ -1,15 +1,17 @@
 """Main window: actions, navigation, background work and export dialogs."""
 from __future__ import annotations
 
+import sys
+import time
 from collections import OrderedDict
 from pathlib import Path
 
-from PySide6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool, Signal
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
+from PySide6.QtCore import QObject, QRunnable, QSettings, QSize, Qt, QThreadPool, QTimer, QUrl, Signal
+from PySide6.QtGui import QAction, QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (QApplication, QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWindow, QMessageBox,
                                QPushButton, QToolBar, QWidget)
 
-from . import APP_NAME, __version__, shell
+from . import APP_NAME, __version__, shell, updates
 from .edits import Edits
 from .icons import icon
 from .formats import IMAGE_EXTENSIONS, JPEG_EXTENSIONS
@@ -17,6 +19,7 @@ from .imaging import LoadedImage, export_image, list_images, load_image
 from .view import ImageView
 
 CACHE_BYTES = 900 * 1024 * 1024
+UPDATE_INTERVAL = 24 * 3600  # Seconds between two automatic checks.
 WELCOME = "Drop a photo here, or press Ctrl+O to open one."
 
 STYLE = """
@@ -85,6 +88,15 @@ class MainWindow(QMainWindow):
         self._export_signals = _Signals(self)
         self._export_signals.done.connect(self._on_exported)
 
+        self._updater = updates.Updater(self)
+        self._updater.checked.connect(self._on_update_checked)
+        self._updater.check_failed.connect(self._on_check_failed)
+        self._updater.progress.connect(
+            lambda percent: self.statusBar().showMessage(f"Downloading the update... {percent}%"))
+        self._updater.downloaded.connect(self._on_update_downloaded)
+        self._updater.download_failed.connect(self._on_update_failed)
+        self._manual_check = False
+
         self.setWindowTitle(APP_NAME)
         self.setStyleSheet(STYLE)
         self.setAcceptDrops(True)
@@ -107,6 +119,9 @@ class MainWindow(QMainWindow):
         if geometry:
             self.restoreGeometry(geometry)
         self._refresh()
+        if shell.is_available():
+            # Let the first photo appear before anything else.
+            QTimer.singleShot(3000, self._after_start)
 
     # ----- Interface -------------------------------------------------------
 
@@ -143,6 +158,9 @@ class MainWindow(QMainWindow):
         self.act_register.setCheckable(True)
         self.act_thumbnails = a("Show HEIC thumbnails in Explorer", self.toggle_thumbnails)
         self.act_thumbnails.setCheckable(True)
+        self.act_check = a("Check for updates...", lambda: self.check_updates(manual=True))
+        self.act_auto = a("Check for updates automatically", self.toggle_auto_update)
+        self.act_auto.setCheckable(True)
         self.act_about = a("About", self.about)
         self.act_quit = a("Exit", self.close, ["Ctrl+Q"])
 
@@ -152,7 +170,7 @@ class MainWindow(QMainWindow):
             "&View": [self.act_prev, self.act_next, None, self.act_zoom_in, self.act_zoom_out,
                       self.act_fit, self.act_actual, None, self.act_full],
             "&Tools": [self.act_register, self.act_thumbnails],
-            "&Help": [self.act_about],
+            "&Help": [self.act_check, self.act_auto, None, self.act_about],
         }
         for title, actions in layout.items():
             menu = self.menuBar().addMenu(title)
@@ -327,6 +345,9 @@ class MainWindow(QMainWindow):
         self.act_register.setChecked(shell.is_registered())
         self.act_thumbnails.setEnabled(shell.is_available())
         self.act_thumbnails.setChecked(shell.thumbnails_registered())
+        self.act_check.setEnabled(shell.is_available() and not self._updater.busy)
+        self.act_auto.setEnabled(shell.is_available())
+        self.act_auto.setChecked(self._auto_update)
         self._update_status()
 
     def _update_status(self) -> None:
@@ -456,6 +477,103 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, APP_NAME, f"Could not update Windows settings\n\n{exc}")
         self._update_actions()
 
+    # ----- Updates ---------------------------------------------------------
+
+    @property
+    def _auto_update(self) -> bool:
+        return self._settings.value("auto_update", True, type=bool)
+
+    def toggle_auto_update(self) -> None:
+        self._settings.setValue("auto_update", not self._auto_update)
+        self._update_actions()
+
+    def _after_start(self) -> None:
+        """Housekeeping once the window is up."""
+        updates.clean_up(Path(sys.executable))
+        try:
+            shell.refresh()
+        except OSError:
+            pass  # The options can still be chosen again in the Tools menu.
+        self._update_actions()
+        last = self._settings.value("last_update_check", 0, type=int)
+        # A date in the future means that the clock was changed.
+        if self._auto_update and not 0 <= time.time() - last < UPDATE_INTERVAL:
+            self.check_updates()
+
+    def check_updates(self, manual: bool = False) -> None:
+        self._manual_check = manual
+        if manual:
+            self.statusBar().showMessage("Checking for updates...")
+        self._updater.check()
+        self._update_actions()
+
+    def _on_check_failed(self, error: str) -> None:
+        self._update_actions()
+        if self._manual_check:  # Being offline is not worth a message otherwise.
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, APP_NAME, f"Could not check for updates\n\n{error}")
+
+    def _on_update_checked(self, update: updates.Update | None) -> None:
+        self._settings.setValue("last_update_check", int(time.time()))
+        self._update_actions()
+        if self._manual_check:
+            self.statusBar().clearMessage()
+            if not update:
+                QMessageBox.information(self, APP_NAME, f"YAHV {__version__} is the latest version.")
+        if update and (self._manual_check
+                       or update.version != self._settings.value("skipped_version", "")):
+            self._offer_update(update)
+
+    def _offer_update(self, update: updates.Update) -> None:
+        if self.view.cropping or self._exports or QApplication.activeModalWidget():
+            # Do not interrupt: ask again a little later.
+            QTimer.singleShot(15000, self, lambda: self._offer_update(update))
+            return
+        box = QMessageBox(QMessageBox.Question, APP_NAME, f"YAHV {update.version} is available.",
+                          parent=self)
+        text = f"You have version {__version__}. YAHV will download the update and restart."
+        if any(self._history.values()):
+            text += "\n\nEdits you have not exported will be lost."
+        box.setInformativeText(text)
+        now = box.addButton("Update now", QMessageBox.AcceptRole)
+        later = box.addButton("Later", QMessageBox.RejectRole)
+        skip = box.addButton("Skip this version", QMessageBox.DestructiveRole)
+        box.setDefaultButton(now)
+        box.setEscapeButton(later)
+        box.exec()
+        if box.clickedButton() is now:
+            self._updater.download(update, updates.download_path(Path(sys.executable)))
+            self._update_actions()
+        elif box.clickedButton() is skip:
+            self._settings.setValue("skipped_version", update.version)
+
+    def _on_update_downloaded(self, new: Path) -> None:
+        exe = Path(sys.executable)
+        if self._exports:  # Let the export finish first.
+            QTimer.singleShot(1000, self, lambda: self._on_update_downloaded(new))
+            return
+        try:
+            updates.install(new, exe)
+            updates.restart(exe, self.current)
+        except OSError as exc:
+            new.unlink(missing_ok=True)
+            self._on_update_failed(str(exc))
+            return
+        self.close()
+
+    def _on_update_failed(self, error: str) -> None:
+        self.statusBar().clearMessage()
+        self._update_actions()
+        box = QMessageBox(QMessageBox.Warning, APP_NAME, "The update could not be installed.",
+                          parent=self)
+        box.setInformativeText(f"{error}\n\nYour current version still works. "
+                               "You can also download the new one yourself.")
+        page = box.addButton("Open download page", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Close)
+        box.exec()
+        if box.clickedButton() is page:
+            QDesktopServices.openUrl(QUrl(updates.RELEASES_PAGE))
+
     def about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}",
                           f"<b>{APP_NAME} {__version__}</b><br>Yet Another HEIC Viewer<br><br>View, rotate, crop and export HEIC photos and other images.")
@@ -483,6 +601,8 @@ class MainWindow(QMainWindow):
             self.open_path(Path(name))
 
     def closeEvent(self, event):
+        self._updater.blockSignals(True)
+        self._updater.cancel()
         if self._exports:
             # Do not cut an export short: finish it first.
             self.statusBar().showMessage("Finishing the export...")

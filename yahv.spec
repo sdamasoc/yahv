@@ -26,11 +26,11 @@ a = Analysis(
     # Everything here is unpacked at each start: leave out what is never used.
     excludes=["tkinter", "numpy", "ssl", "_ssl", "_hashlib", "_decimal", "unittest", "pydoc",
               "PIL._imagingft", "PIL._imagingtk",
-              "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"],
+              "PySide6.QtQml", "PySide6.QtQuick"],
 )
-UNUSED = ("opengl32sw", "libcrypto", "libssl", "qt6network", "qt6pdf", "qpdf", "qt6qml", "qt6quick",
+UNUSED = ("opengl32sw", "libcrypto", "libssl", "qt6pdf", "qpdf", "qt6qml", "qt6quick",
           "qt6virtualkeyboard", "translations", "platforms\\qoffscreen", "platforms\\qminimal",
-          "platforms\\qdirect2d", "networkinformation", "tls\\")
+          "platforms\\qdirect2d", "networkinformation", "qopensslbackend", "qcertonlybackend")
 a.binaries = [b for b in a.binaries if not any(u in b[0].lower() for u in UNUSED)]
 a.datas = [d for d in a.datas if not any(u in d[0].lower() for u in UNUSED)]
 

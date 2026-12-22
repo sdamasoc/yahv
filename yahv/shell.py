@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import re
 import shutil
 import sys
 import winreg
@@ -154,6 +155,20 @@ def unregister_thumbnails(root: str = "", base: Path | None = None, extensions=H
     _delete_tree(rf"{root}Software\Classes\CLSID\{THUMBNAIL_CLSID}")
     _notify()
     _remove_thumbnail_files(base or _data_folder())
+
+
+def refresh(root: str = "", source: Path | None = None, base: Path | None = None) -> None:
+    """After an update, bring the options the user had already chosen up to date."""
+    command = _get(rf"{root}Software\Classes\{PROG_ID}\shell\open\command") or ""
+    if command.lower() == f'"{sys.executable}" "%1"'.lower() and not is_registered(root):
+        register(root, sys.executable)
+
+    base = base or _data_folder()
+    dll = _get(rf"{root}Software\Classes\CLSID\{THUMBNAIL_CLSID}\InprocServer32")
+    installed = re.fullmatch(r"thumbnails-(\d+)\.(\d+)\.(\d+)", Path(dll).parent.name) if dll else None
+    # An older copy of the program must not bring back its old files.
+    if installed and tuple(map(int, installed.groups())) < tuple(map(int, __version__.split("."))):
+        register_thumbnails(root, source, base)
 
 
 def _remove_thumbnail_files(base: Path, keep: Path | None = None) -> None:

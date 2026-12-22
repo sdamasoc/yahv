@@ -2,10 +2,14 @@
 
 Run with: .venv\\Scripts\\python -m unittest discover tests"""
 import ctypes
+import hashlib
+import http.server
+import json
 import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import winreg
@@ -19,7 +23,7 @@ from PIL import Image, ImageCms
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
-from yahv import shell
+from yahv import __version__, shell, updates
 from yahv.edits import Edits
 from yahv.formats import IMAGE_EXTENSIONS
 from yahv.imaging import export_image, list_images, load_image
@@ -288,6 +292,29 @@ class ShellTests(unittest.TestCase):
         self.assertFalse(base.exists())
 
 
+    def test_refresh_after_update(self):
+        """Options chosen in an older version are upgraded, others stay off."""
+        self.addCleanup(shell._delete_tree, self.ROOT.rstrip("\\"))
+        with tempfile.TemporaryDirectory() as temp, \
+                mock.patch.object(sys, "executable", r"C:\My Apps\YAHV.exe"):
+            source, base = Path(temp) / "source", Path(temp) / "base"
+            source.mkdir()
+            for pattern in shell.THUMBNAIL_FILES:
+                (source / pattern.replace("*", "-1")).write_text("x")
+            shell.refresh(self.ROOT, source, base)
+            self.assertFalse(shell.is_registered(self.ROOT))
+            self.assertFalse(shell.thumbnails_registered(self.ROOT, base))
+
+            shell.register(self.ROOT, sys.executable)
+            shell._delete_value(self.ROOT + r"Software\Classes\.jpg\OpenWithProgids", shell.PROG_ID)
+            for version, upgraded in (("999.0.0", False), ("1.0.0", True)):
+                with mock.patch.object(shell, "__version__", version):
+                    shell.register_thumbnails(self.ROOT, source, base)
+                shell.refresh(self.ROOT, source, base)
+                self.assertEqual(shell.thumbnails_registered(self.ROOT, base), upgraded)
+            self.assertTrue(shell.is_registered(self.ROOT))
+
+
 DLL = Path(__file__).resolve().parent.parent / "build/native/YAHVThumbnails.dll"
 
 
@@ -388,6 +415,129 @@ class ThumbnailTests(Base):
             self.assertNotEqual(self.thumbnail(self.dir / "bad.heic", 256)[0], 0)
 
 
+def wait_for(condition):
+    limit = time.time() + 20
+    while not condition():
+        if time.time() > limit:
+            raise AssertionError("timeout")
+        app.processEvents()
+        time.sleep(0.005)
+
+
+class UpdateTests(Base):
+    CONTENT = b"new program" * 50_000
+
+    def setUp(self):
+        super().setUp()
+        test = self
+        self.files = {}  # Path -> (status, body), served by a local web server.
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                status, body = test.files.get(self.path, (404, b""))
+                self.send_response(status)
+                if status == 302:
+                    self.send_header("Location", body.decode())
+                    body = b""
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        self.site = f"http://127.0.0.1:{server.server_port}"
+        for name, value in (("API_URL", self.site + "/latest"), ("DOWNLOAD_PREFIX", self.site + "/dl/")):
+            patch = mock.patch.object(updates, name, value)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+        self.exe = self.dir / "YAHV.exe"
+        self.exe.write_bytes(b"old program")
+        self.updater, self.events = updates.Updater(), []
+        for name in ("checked", "check_failed", "downloaded", "download_failed"):
+            getattr(self.updater, name).connect(lambda value, name=name: self.events.append((name, value)))
+
+    def release(self, version="99.0.0", **changes):
+        asset = {"name": "YAHV.exe", "size": len(self.CONTENT),
+                 "digest": "sha256:" + hashlib.sha256(self.CONTENT).hexdigest(),
+                 "browser_download_url": self.site + "/dl/YAHV.exe"} | changes
+        return json.dumps({"tag_name": f"v{version}", "draft": False, "prerelease": False,
+                           "assets": [asset]}).encode()
+
+    def result(self, action):
+        self.events.clear()
+        action()
+        wait_for(lambda: self.events)
+        self.assertFalse(self.updater.busy)
+        return self.events[0]
+
+    def test_version_comparison(self):
+        for tag, newer in (("1.2.0", False), ("1.1.9", False), ("1.2.1", True), ("1.10.0", True), ("2.0.0", True)):
+            self.assertEqual(bool(updates.newer_release(self.release(tag), "1.2.0")), newer, tag)
+        self.assertEqual(updates.parse_version(__version__), updates.parse_version("v" + __version__))
+
+    def test_unsafe_releases_are_refused(self):
+        for changes in ({"digest": None}, {"digest": "md5:1"}, {"size": 10 ** 10}, {"size": 0},
+                        {"browser_download_url": "https://example.com/YAHV.exe"}):
+            with self.subTest(changes), self.assertRaises(ValueError):
+                updates.newer_release(self.release(**changes), "1.0.0")
+        self.assertIsNone(updates.newer_release(self.release(name="other.zip"), "1.0.0"))
+
+    def test_failed_checks(self):
+        self.assertEqual(self.result(self.updater.check)[0], "check_failed")  # 404
+        for body in (b"", b"<html>", b"[]", b"{}", b'{"tag_name": "beta", "assets": []}'):
+            self.files["/latest"] = 200, body
+            self.assertEqual(self.result(self.updater.check)[0], "check_failed", body)
+
+    def test_update_from_start_to_finish(self):
+        self.files["/latest"] = 200, self.release()
+        self.files["/dl/YAHV.exe"] = 302, (self.site + "/storage").encode()  # As GitHub does.
+        self.files["/storage"] = 200, self.CONTENT
+        name, update = self.result(self.updater.check)
+        self.assertEqual((name, update.version), ("checked", "99.0.0"))
+        name, path = self.result(lambda: self.updater.download(update, updates.download_path(self.exe)))
+        self.assertEqual(name, "downloaded")
+
+        updates.install(path, self.exe)
+        self.assertEqual(self.exe.read_bytes(), self.CONTENT)
+        self.assertEqual(len(list(self.dir.iterdir())), 2)  # New and old.
+        updates.clean_up(self.exe)
+        self.assertEqual(list(self.dir.iterdir()), [self.exe])
+
+    def test_bad_downloads_leave_nothing(self):
+        update = updates.newer_release(self.release(), "1.0.0")
+        for status, body in ((200, self.CONTENT[:-1] + b"!"), (200, self.CONTENT[:1000]),
+                             (200, self.CONTENT * 2), (500, b"error"), (404, b"")):
+            with self.subTest(status=status, size=len(body)):
+                self.files["/dl/YAHV.exe"] = status, body
+                event = self.result(lambda: self.updater.download(update, updates.download_path(self.exe)))
+                self.assertEqual(event[0], "download_failed")
+                self.assertEqual(list(self.dir.iterdir()), [self.exe])
+        missing = self.dir / "missing" / "YAHV.new"
+        self.assertEqual(self.result(lambda: self.updater.download(update, missing))[0], "download_failed")
+
+    def test_install_waits_for_a_busy_file(self):
+        new = updates.download_path(self.exe)
+        new.write_bytes(b"new")
+        reader = open(self.exe, "rb")  # Like an antivirus: blocks renaming.
+        timer = threading.Timer(0.5, reader.close)
+        timer.start()
+        updates.install(new, self.exe)
+        timer.join()
+        self.assertEqual(self.exe.read_bytes(), b"new")
+
+    def test_failed_install_restores_the_program(self):
+        with self.assertRaises(OSError):
+            updates.install(self.dir / "absent", self.exe)
+        self.assertEqual(self.exe.read_bytes(), b"old program")
+        self.assertEqual(list(self.dir.iterdir()), [self.exe])
+
+
 class WindowTests(Base):
     def setUp(self):
         super().setUp()
@@ -432,6 +582,37 @@ class WindowTests(Base):
             win.step(1)
         self.wait(lambda: win.image)
         self.assertEqual(win.current.name, "IMG_5.heic")
+
+    def test_update_is_offered_and_can_be_skipped(self):
+        update = updates.Update("99.0.0", "url", 1, "0" * 64)
+        win = self.window
+        with mock.patch.object(win, "_offer_update") as offer:
+            win._on_update_checked(None)
+            offer.assert_not_called()
+            win._on_update_checked(update)
+            offer.assert_called_once_with(update)
+            win._settings.setValue("skipped_version", "99.0.0")
+            win._on_update_checked(update)
+            offer.assert_called_once()
+            win._manual_check = True  # An explicit request ignores the skip.
+            win._on_update_checked(update)
+            self.assertEqual(offer.call_count, 2)
+
+    def test_automatic_check_runs_once_a_day_unless_disabled(self):
+        win = self.window
+        with (mock.patch.object(win, "check_updates") as check, mock.patch("yahv.shell.refresh"),
+              mock.patch("yahv.updates.clean_up")):
+            win._after_start()
+            self.assertEqual(check.call_count, 1)
+            win._settings.setValue("last_update_check", int(time.time()) - 3600)
+            win._after_start()
+            self.assertEqual(check.call_count, 1)
+            win._settings.setValue("last_update_check", int(time.time()) - 90000)
+            win._after_start()
+            self.assertEqual(check.call_count, 2)
+            win.toggle_auto_update()
+            win._after_start()
+            self.assertEqual(check.call_count, 2)
 
     def test_browsing_mixed_formats(self):
         with Image.open(self.make_photo("a1.heic")) as image:

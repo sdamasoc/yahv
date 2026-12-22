@@ -25,7 +25,8 @@ in Explorer.</p>
 - **"Open with" menu**: optional integration with Windows Explorer.
 - **HEIC thumbnails in Explorer**: optional, whatever program opens your HEIC files.
 - **Portable**: a single `YAHV.exe`, nothing to install.
-- **Private**: works offline and sends nothing anywhere.
+- **Updates itself**, with your consent, when a new version is published.
+- **Private**: works offline and never sends your photos or any personal data.
 
 | Crop | Rotate |
 | --- | --- |
@@ -51,14 +52,26 @@ Choose **Tools > Show HEIC thumbnails in Explorer**. Folders you already visited
 icons: press `F5`, sign in again, or clear *Thumbnails* in Windows *Disk Cleanup*.
 
 Explorer needs a permanent copy of the thumbnail component, so YAHV places it in
-`%LOCALAPPDATA%\YAHV`. After you update YAHV, choose this entry again to update the copy.
+`%LOCALAPPDATA%\YAHV`.
+
+### Updates
+
+Once a day, YAHV asks GitHub whether a new version exists. If so, it offers to install it: you can
+accept, wait, or skip that version. YAHV checks that the download is intact, replaces its own file and
+restarts on the same photo. The options you chose in the **Tools** menu are updated too.
+
+- **Help > Check for updates...** looks for a new version right away.
+- **Help > Check for updates automatically** turns the daily check off. YAHV then never connects to
+  the Internet by itself.
+
+The check only sends an ordinary web request to GitHub, which sees your IP address like any website.
+Version 1.1.0 and earlier do not have this feature: replace `YAHV.exe` by hand once.
 
 ### Move or uninstall
 
 Both options are off until you choose them, only affect the current Windows user and need no
 administrator rights.
 
-- **Update from 1.0.0**: choose the "Open with" entry again to add the new formats.
 - **Move**: if you use the "Open with" menu, choose its entry again from the new location.
 - **Uninstall**: turn both options off in the **Tools** menu, then delete `YAHV.exe`. Explorer may
   still be using one small file in `%LOCALAPPDATA%\YAHV`: you can delete that folder after you sign
@@ -116,12 +129,13 @@ tests:
 | `yahv/edits.py` | Rotation and crop calculations |
 | `yahv/formats.py` | Supported file types |
 | `yahv/imaging.py` | Image decoding, JPEG and PNG export |
+| `yahv/updates.py` | Update check, download and installation |
 | `yahv/shell.py` | "Open with" and thumbnail registration |
 | `native/thumbnails.cpp` | Explorer thumbnail DLL |
 | `tools/make_icon.py` | Draws the application icon |
 
 GitHub Actions tests and builds every change. To publish a release, update the version in
-`yahv/__init__.py`, then push a tag such as `v1.1.0`.
+`yahv/__init__.py`, then push a tag such as `v1.2.0`.
 
 ## License
 
