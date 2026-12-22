@@ -25,7 +25,7 @@ a = Analysis(
     datas=[("assets/icon.ico", "assets"), ("build/native/YAHVThumbnails.dll", ".")],
     # Everything here is unpacked at each start: leave out what is never used.
     excludes=["tkinter", "numpy", "ssl", "_ssl", "_hashlib", "_decimal", "unittest", "pydoc",
-              "PIL._avif", "PIL._webp", "PIL._imagingft", "PIL._imagingtk",
+              "PIL._imagingft", "PIL._imagingtk",
               "PySide6.QtNetwork", "PySide6.QtQml", "PySide6.QtQuick"],
 )
 UNUSED = ("opengl32sw", "libcrypto", "libssl", "qt6network", "qt6pdf", "qpdf", "qt6qml", "qt6quick",

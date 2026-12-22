@@ -10,17 +10,19 @@ import time
 import unittest
 import winreg
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from PIL import Image
+from PIL import Image, ImageCms
 from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import QApplication
 
 from yahv import shell
 from yahv.edits import Edits
-from yahv.imaging import export_image, list_images
+from yahv.formats import IMAGE_EXTENSIONS
+from yahv.imaging import export_image, list_images, load_image
 from yahv.window import MainWindow
 
 app = QApplication.instance() or QApplication([])
@@ -74,10 +76,10 @@ class EditTests(unittest.TestCase):
 
 class ImageTests(Base):
     def test_natural_order(self):
-        for name in ("IMG_10.heic", "IMG_2.HEIC", "IMG_1.heif", "note.txt"):
+        for name in ("IMG_10.heic", "IMG_2.JPG", "IMG_1.png", "IMG_3.WebP", "note.txt", "IMG_1.mov"):
             (self.dir / name).touch()
         self.assertEqual([p.name for p in list_images(self.dir)],
-                         ["IMG_1.heif", "IMG_2.HEIC", "IMG_10.heic"])
+                         ["IMG_1.png", "IMG_2.JPG", "IMG_3.WebP", "IMG_10.heic"])
 
     def test_export_rotated_crop(self):
         photo = self.make_photo()
@@ -102,6 +104,137 @@ class ImageTests(Base):
         self.assertFalse(list(self.dir.glob(".yahv-*")))
 
 
+def shown(path, fx, fy):
+    """Color prepared for display at a relative position."""
+    level = load_image(path).levels[0]
+    color = level.pixelColor(int(level.width() * fx), int(level.height() * fy))
+    return color.red(), color.green(), color.blue(), color.alpha()
+
+
+class FormatTests(Base):
+    def quadrants(self, size=(64, 40)):
+        with Image.open(self.make_photo("base.heic", (640, 400))) as image:
+            return image.convert("RGB").resize(size)
+
+    def assertQuadrants(self, path):
+        for fx, fy, color in ((.2, .2, RED), (.8, .2, GREEN), (.2, .8, BLUE), (.8, .8, YELLOW)):
+            self.assertColor(shown(path, fx, fy), color)
+
+    def test_every_extension_opens_and_exports(self):
+        image = self.quadrants()
+        for extension in IMAGE_EXTENSIONS:
+            with self.subTest(extension):
+                path = self.dir / f"photo{extension}"
+                image.save(path, **({} if extension in (".gif", ".bmp") else {"quality": 95}))
+                self.assertQuadrants(path)
+                target = self.dir / "out.png"
+                export_image(path, target, Edits((0, 0, 32, 40), 1))
+                with Image.open(target) as result:
+                    self.assertEqual(result.size, (40, 32))
+                    self.assertColor(result.convert("RGB").getpixel((5, 16)), BLUE)
+
+    def test_all_exif_orientations(self):
+        """Photos must look the same whatever orientation the camera recorded."""
+        T = Image.Transpose
+        stored = {1: None, 2: T.FLIP_LEFT_RIGHT, 3: T.ROTATE_180, 4: T.FLIP_TOP_BOTTOM,
+                  5: T.TRANSPOSE, 6: T.ROTATE_90, 7: T.TRANSVERSE, 8: T.ROTATE_270}
+        image = self.quadrants()
+        for orientation, operation in stored.items():
+            with self.subTest(orientation):
+                exif = Image.Exif()
+                exif[0x0112] = orientation
+                path = self.dir / f"o{orientation}.jpg"
+                raw = image.transpose(operation) if operation is not None else image
+                raw.save(path, exif=exif, quality=95, subsampling=0)
+                self.assertEqual(load_image(path).size, (64, 40))
+                self.assertQuadrants(path)
+                export_image(path, self.dir / "out.jpg", Edits())
+                self.assertQuadrants(self.dir / "out.jpg")  # Not turned twice.
+
+    def test_transparency(self):
+        rgba = self.quadrants().convert("RGBA")
+        rgba.paste((0, 0, 0, 0), (0, 0, 32, 20))
+        palette = rgba.quantize(16)
+        for name, image in (("a.png", rgba), ("a.webp", rgba), ("a.gif", rgba), ("p.png", palette)):
+            with self.subTest(name):
+                image.save(self.dir / name)
+                self.assertEqual(shown(self.dir / name, .2, .2)[3], 0)
+                self.assertEqual(shown(self.dir / name, .8, .8)[3], 255)
+                export_image(self.dir / name, self.dir / "out.jpg", Edits())
+                self.assertColor(shown(self.dir / "out.jpg", .2, .2), (255, 255, 255))
+                export_image(self.dir / name, self.dir / "out.png", Edits())
+                self.assertEqual(shown(self.dir / "out.png", .2, .2)[3], 0)
+
+    def test_unusual_pixel_types(self):
+        gray = Image.new("L", (40, 40), 128)
+        deep = Image.new("I;16", (40, 40), 128 * 257)
+        real = Image.new("F", (40, 40), 0.0)
+        real.paste(1.0, (20, 0, 40, 40))
+        cases = {"l.png": (gray, 128), "la.png": (gray.convert("LA"), 128), "16.png": (deep, 128),
+                 "16.tif": (deep, 128), "1.png": (Image.new("1", (40, 40), 1), 255),
+                 "f.tif": (real, 0), "cmyk.jpg": (Image.new("CMYK", (40, 40), (0, 0, 0, 127)), 128)}
+        for name, (image, level) in cases.items():
+            with self.subTest(name):
+                image.save(self.dir / name)
+                self.assertColor(shown(self.dir / name, .2, .5), (level,) * 3)
+                export_image(self.dir / name, self.dir / "out.jpg", Edits())
+                self.assertColor(shown(self.dir / "out.jpg", .2, .5), (level,) * 3)
+        self.assertColor(shown(self.dir / "f.tif", .8, .5), (255,) * 3)
+
+    def test_unusable_color_profiles_are_ignored(self):
+        profile = ImageCms.ImageCmsProfile(ImageCms.createProfile("LAB")).tobytes()
+        for number, data in enumerate((b"broken", profile)):
+            path = self.dir / f"{number}.jpg"
+            self.quadrants().save(path, icc_profile=data, quality=95)
+            self.assertQuadrants(path)
+
+    def test_animation_shows_first_picture(self):
+        first = self.quadrants()
+        first.save(self.dir / "a.gif", save_all=True, append_images=[Image.new("RGB", first.size)] * 3)
+        self.assertQuadrants(self.dir / "a.gif")
+
+    def test_tiff_details_are_kept_without_storage_tags(self):
+        exif = Image.Exif()
+        exif[0x010F] = "TestCam"
+        exif[0x8769] = {0x9003: "2026:01:02 03:04:05"}
+        stored = Image.Exif()
+        stored.load(exif.tobytes())  # The TIFF writer needs data read from a file.
+        self.quadrants().save(self.dir / "a.tif", exif=stored)
+        export_image(self.dir / "a.tif", self.dir / "out.jpg", Edits((0, 0, 10, 20)))
+        with Image.open(self.dir / "out.jpg") as result:
+            tags = result.getexif()
+            self.assertEqual(tags[0x010F], "TestCam")
+            self.assertEqual(tags.get_ifd(0x8769)[0x9003], "2026:01:02 03:04:05")
+            self.assertEqual(tags.get_ifd(0x8769)[0xA002], 10)
+            for storage in (0x0100, 0x0103, 0x0111, 0x0117):
+                self.assertNotIn(storage, tags)
+
+    def test_shooting_settings_and_gps_are_kept(self):
+        exif = Image.Exif()
+        exif[0x8769] = {0x9003: "2026:01:02 03:04:05", 0x829A: 0.01, 0x927C: b"maker note"}
+        exif[0x8825] = {1: "N", 2: (50.0, 51.0, 1.5)}
+        for name in ("a.heic", "a.jpg", "a.png", "a.webp"):
+            for target in ("out.jpg", "out.png"):
+                with self.subTest(name, target=target):
+                    self.quadrants().save(self.dir / name, exif=exif)
+                    export_image(self.dir / name, self.dir / target, Edits())
+                    with Image.open(self.dir / target) as result:
+                        tags = result.getexif()
+                        settings, gps = tags.get_ifd(0x8769), tags.get_ifd(0x8825)
+                    self.assertEqual(settings[0x9003], "2026:01:02 03:04:05")
+                    self.assertAlmostEqual(float(settings[0x829A]), 0.01)
+                    self.assertEqual(settings[0x927C], b"maker note")
+                    self.assertEqual((gps[1], tuple(map(float, gps[2]))), ("N", (50.0, 51.0, 1.5)))
+
+    def test_export_never_replaces_the_original(self):
+        path = self.dir / "photo.jpg"
+        self.quadrants().save(path)
+        before = path.read_bytes()
+        with self.assertRaises(ValueError):
+            export_image(path, self.dir / "PHOTO.JPG", Edits(turns=1))
+        self.assertEqual(path.read_bytes(), before)
+
+
 class ShellTests(unittest.TestCase):
     ROOT = "Software\\YAHVTest\\"  # Scratch key: real associations are untouched.
 
@@ -113,6 +246,13 @@ class ShellTests(unittest.TestCase):
         command = winreg.QueryValue(
             winreg.HKEY_CURRENT_USER, self.ROOT + shell.EXE_KEY + r"\shell\open\command")
         self.assertEqual(command, r'"C:\My Apps\YAHV.exe" "%1"')
+        for extension in IMAGE_EXTENSIONS:
+            self.assertIsNotNone(shell._get(
+                self.ROOT + rf"Software\Classes\{extension}\OpenWithProgids", shell.PROG_ID))
+        with mock.patch.object(sys, "executable", r"C:\My Apps\YAHV.exe"):
+            self.assertTrue(shell.is_registered(self.ROOT))
+            shell._delete_value(self.ROOT + r"Software\Classes\.jpg\OpenWithProgids", shell.PROG_ID)
+            self.assertFalse(shell.is_registered(self.ROOT))  # As left by version 1.0.0.
         shell.unregister(self.ROOT)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, other) as key:
             self.assertEqual(winreg.QueryInfoKey(key)[1], 1)
@@ -292,6 +432,25 @@ class WindowTests(Base):
             win.step(1)
         self.wait(lambda: win.image)
         self.assertEqual(win.current.name, "IMG_5.heic")
+
+    def test_browsing_mixed_formats(self):
+        with Image.open(self.make_photo("a1.heic")) as image:
+            for name in ("a2.jpg", "a3.png", "a4.webp", "a5.tif"):
+                image.convert("RGB").save(self.dir / name)
+        clear = Image.new("RGBA", (300, 300), (0, 0, 0, 0))
+        clear.save(self.dir / "a6.png")
+        (self.dir / "a7.mov").touch()
+        win, seen = self.window, []
+        win.open_path(self.dir / "a3.png")
+        for _ in range(6):
+            self.wait(lambda: win.image)
+            seen.append(win.current.name)
+            if win.current.name == "a6.png":
+                self.assertGreater(min(self.pixel(.5, .5)), 200)  # Light checkerboard.
+            else:
+                self.assertColor(self.pixel(.25, .25), RED)
+            win.act_next.trigger()
+        self.assertEqual(seen, ["a3.png", "a4.webp", "a5.tif", "a6.png", "a1.heic", "a2.jpg"])
 
     def test_full_session(self):
         for i in (1, 2, 10):

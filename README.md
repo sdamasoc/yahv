@@ -3,14 +3,17 @@
 <h1 align="center">YAHV</h1>
 
 <p align="center"><b>Yet Another HEIC Viewer</b>: a small, fast viewer for iPhone photos on Windows.<br>
-Browse, zoom, rotate, crop and export HEIC files, with thumbnails in Explorer.</p>
+Browse, zoom, rotate, crop and export HEIC files and all common image formats, with HEIC thumbnails
+in Explorer.</p>
 
 ![YAHV showing a photo](docs/main.png)
 
 ## Features
 
 - **Opens HEIC, HEIF and HIF photos** without any codec from the Microsoft Store.
-- **Browse a folder** with the arrow keys, in the same order as Windows Explorer. The next and
+- **Opens the other common formats** too: JPEG, PNG, GIF, BMP, TIFF, WebP and AVIF.
+- **Browse a whole folder** with the arrow keys, whatever the format of each picture, in the same
+  order as Windows Explorer sorts names. The next and
   previous photos are loaded ahead of time.
 - **Zoom** with the mouse wheel around the cursor, fit to the window or view the actual size.
 - **Rotate** left or right.
@@ -20,7 +23,7 @@ Browse, zoom, rotate, crop and export HEIC files, with thumbnails in Explorer.</
 - **Accurate colors**: the wide-gamut colors of iPhone photos are converted for display and kept in
   exported files.
 - **"Open with" menu**: optional integration with Windows Explorer.
-- **Thumbnails in Explorer**: optional, whatever program opens your HEIC files.
+- **HEIC thumbnails in Explorer**: optional, whatever program opens your HEIC files.
 - **Portable**: a single `YAHV.exe`, nothing to install.
 - **Private**: works offline and sends nothing anywhere.
 
@@ -39,7 +42,7 @@ The program is not signed, so Windows SmartScreen may show a warning the first t
 
 ### Add it to the "Open with" menu
 
-Choose **Tools > Add to Windows "Open with" menu**. You can then right-click a HEIC file and pick
+Choose **Tools > Add to Windows "Open with" menu**. You can then right-click a picture in any supported format and pick
 **Open with > YAHV**. To make it the default, pick *Choose another app* and tick *Always use this app*.
 
 ### Show thumbnails in Explorer
@@ -55,6 +58,7 @@ Explorer needs a permanent copy of the thumbnail component, so YAHV places it in
 Both options are off until you choose them, only affect the current Windows user and need no
 administrator rights.
 
+- **Update from 1.0.0**: choose the "Open with" entry again to add the new formats.
 - **Move**: if you use the "Open with" menu, choose its entry again from the new location.
 - **Uninstall**: turn both options off in the **Tools** menu, then delete `YAHV.exe`. Explorer may
   still be using one small file in `%LOCALAPPDATA%\YAHV`: you can delete that folder after you sign
@@ -83,7 +87,10 @@ Scripts can use these switches: `--register`, `--unregister`, `--register-thumbn
 - Edits are kept in memory until you close the program. Export the photo to keep them.
 - Exported files keep the photo details, **including the GPS location**. Think about it before you
   share them. JPEG quality is 95.
-- Only the still image of an iPhone Live Photo is shown.
+- An export never replaces the original file: choose another name for a JPEG or PNG photo.
+- Only the first picture of an animation (GIF, WebP) or of a multi-page TIFF is shown, and only the
+  still image of an iPhone Live Photo.
+- 16-bit images are displayed and exported with 8 bits per color.
 
 ## Build from source
 
@@ -107,13 +114,14 @@ tests:
 | `yahv/window.py` | Main window, navigation, dialogs |
 | `yahv/view.py` | Image display, zoom, crop selection |
 | `yahv/edits.py` | Rotation and crop calculations |
-| `yahv/imaging.py` | HEIC decoding, JPEG and PNG export |
+| `yahv/formats.py` | Supported file types |
+| `yahv/imaging.py` | Image decoding, JPEG and PNG export |
 | `yahv/shell.py` | "Open with" and thumbnail registration |
 | `native/thumbnails.cpp` | Explorer thumbnail DLL |
 | `tools/make_icon.py` | Draws the application icon |
 
 GitHub Actions tests and builds every change. To publish a release, update the version in
-`yahv/__init__.py`, then push a tag such as `v1.0.0`.
+`yahv/__init__.py`, then push a tag such as `v1.1.0`.
 
 ## License
 

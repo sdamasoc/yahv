@@ -12,11 +12,12 @@ from PySide6.QtWidgets import (QFileDialog, QFrame, QHBoxLayout, QLabel, QMainWi
 from . import APP_NAME, __version__, shell
 from .edits import Edits
 from .icons import icon
-from .imaging import HEIC_EXTENSIONS, LoadedImage, export_image, list_images, load_image
+from .formats import IMAGE_EXTENSIONS, JPEG_EXTENSIONS
+from .imaging import LoadedImage, export_image, list_images, load_image
 from .view import ImageView
 
 CACHE_BYTES = 900 * 1024 * 1024
-WELCOME = "Drop a HEIC photo here, or press Ctrl+O to open one."
+WELCOME = "Drop a photo here, or press Ctrl+O to open one."
 
 STYLE = """
 QMainWindow, QMenuBar, QToolBar, QStatusBar { background: #232529; color: #e8eaed; }
@@ -223,7 +224,7 @@ class MainWindow(QMainWindow):
             if path.is_dir():
                 files = list_images(path)
                 if not files:
-                    raise FileNotFoundError(f"No HEIC photo in this folder:\n{path}")
+                    raise FileNotFoundError(f"No supported image in this folder:\n{path}")
                 index = 0
             else:
                 if not path.is_file():
@@ -375,10 +376,10 @@ class MainWindow(QMainWindow):
     # ----- Files -----------------------------------------------------------
 
     def open_dialog(self) -> None:
-        patterns = " ".join(f"*{e}" for e in HEIC_EXTENSIONS)
+        patterns = " ".join(f"*{e}" for e in IMAGE_EXTENSIONS)
         folder = str(self.current.parent) if self.current else self._settings.value("folder", "")
         name, _ = QFileDialog.getOpenFileName(
-            self, "Open photo", folder, f"HEIC photos ({patterns});;All files (*)")
+            self, "Open photo", folder, f"Images ({patterns});;All files (*)")
         if name:
             self._settings.setValue("folder", str(Path(name).parent))
             self.open_path(Path(name))
@@ -393,7 +394,9 @@ class MainWindow(QMainWindow):
         dialog.setNameFilters(list(filters))
         dialog.setDefaultSuffix(next(iter(filters.values())))
         dialog.filterSelected.connect(lambda name: dialog.setDefaultSuffix(filters[name]))
-        dialog.selectFile(self.current.stem)
+        # Do not suggest the name of the original when it is a JPEG or PNG itself.
+        same_type = self.current.suffix.lower() in (*JPEG_EXTENSIONS, ".png")
+        dialog.selectFile(self.current.stem + ("-edited" if same_type else ""))
         if not dialog.exec():
             return None
         target = Path(dialog.selectedFiles()[0])
@@ -431,7 +434,7 @@ class MainWindow(QMainWindow):
                 text = 'YAHV was removed from the "Open with" menu.'
             else:
                 shell.register()
-                text = ('YAHV is now in the "Open with" menu of HEIC files.\n\n'
+                text = ('YAHV is now in the "Open with" menu of image files.\n\n'
                         "If you move the program, use this command again.")
             QMessageBox.information(self, APP_NAME, text)
         except OSError as exc:
@@ -455,7 +458,7 @@ class MainWindow(QMainWindow):
 
     def about(self) -> None:
         QMessageBox.about(self, f"About {APP_NAME}",
-                          f"<b>{APP_NAME} {__version__}</b><br>Yet Another HEIC Viewer<br><br>View, rotate, crop and export HEIC photos.")
+                          f"<b>{APP_NAME} {__version__}</b><br>Yet Another HEIC Viewer<br><br>View, rotate, crop and export HEIC photos and other images.")
 
     def toggle_full_screen(self) -> None:
         full = not self.isFullScreen()

@@ -12,8 +12,8 @@ import winreg
 from pathlib import Path
 
 from . import APP_NAME, __version__
+from .formats import HEIC_EXTENSIONS, IMAGE_EXTENSIONS
 
-EXTENSIONS = (".heic", ".heif", ".hif")
 PROG_ID = "YAHV.Image"
 EXE_KEY = r"Software\Classes\Applications\YAHV.exe"
 APP_KEY = r"Software\YAHV"
@@ -41,7 +41,11 @@ def is_registered(root: str = "") -> bool:
             winreg.HKEY_CURRENT_USER, rf"{root}Software\Classes\{PROG_ID}\shell\open\command")
     except OSError:
         return False
-    return command.lower() == f'"{sys.executable}" "%1"'.lower()
+    # Version 1.0.0 only registered HEIC files: ask to register again.
+    complete = all(
+        _get(rf"{root}Software\Classes\{e}\OpenWithProgids", PROG_ID) is not None
+        for e in IMAGE_EXTENSIONS)
+    return complete and command.lower() == f'"{sys.executable}" "%1"'.lower()
 
 
 def register(root: str = "", exe: str | None = None) -> None:
@@ -53,7 +57,7 @@ def register(root: str = "", exe: str | None = None) -> None:
     command = f'"{exe}" "%1"'
     prog_id = rf"Software\Classes\{PROG_ID}"
 
-    _set(root + prog_id, "", "HEIC Image")
+    _set(root + prog_id, "", "Image")
     _set(root + prog_id + r"\DefaultIcon", "", f'"{exe}",0')
     _set(root + prog_id + r"\shell\open\command", "", command)
 
@@ -64,10 +68,10 @@ def register(root: str = "", exe: str | None = None) -> None:
     # Lists the app in Settings > Default apps.
     capabilities = APP_KEY + r"\Capabilities"
     _set(root + capabilities, "ApplicationName", APP_NAME)
-    _set(root + capabilities, "ApplicationDescription", "Viewer for HEIC photos")
+    _set(root + capabilities, "ApplicationDescription", "Viewer for HEIC photos and other images")
     _set(root + REGISTERED_APPS, APP_NAME, capabilities)
 
-    for extension in EXTENSIONS:
+    for extension in IMAGE_EXTENSIONS:
         _set(root + EXE_KEY + r"\SupportedTypes", extension, "")
         _set(root + capabilities + r"\FileAssociations", extension, PROG_ID)
         _set(root + rf"Software\Classes\{extension}\OpenWithProgids", PROG_ID, "")
@@ -80,7 +84,7 @@ def unregister(root: str = "") -> None:
     _delete_tree(root + EXE_KEY)
     _delete_tree(root + APP_KEY + r"\Capabilities")
     _delete_value(root + REGISTERED_APPS, APP_NAME)
-    for extension in EXTENSIONS:
+    for extension in IMAGE_EXTENSIONS:
         _delete_value(root + rf"Software\Classes\{extension}\OpenWithProgids", PROG_ID)
     _notify()
 
@@ -102,7 +106,7 @@ def thumbnails_registered(root: str = "", base: Path | None = None) -> bool:
 
 
 def register_thumbnails(root: str = "", source: Path | None = None, base: Path | None = None,
-                        extensions=EXTENSIONS) -> None:
+                        extensions=HEIC_EXTENSIONS) -> None:
     """Let Explorer create HEIC thumbnails with our DLL.
 
     The program unpacks to a temporary folder, so the few files that Explorer
@@ -139,7 +143,7 @@ def register_thumbnails(root: str = "", source: Path | None = None, base: Path |
     _remove_thumbnail_files(base, keep=dll.parent)
 
 
-def unregister_thumbnails(root: str = "", base: Path | None = None, extensions=EXTENSIONS) -> None:
+def unregister_thumbnails(root: str = "", base: Path | None = None, extensions=HEIC_EXTENSIONS) -> None:
     """Remove our provider and put back the one it replaced, if any."""
     for extension in extensions:
         key = _thumbnail_key(root, extension)

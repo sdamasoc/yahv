@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTransform
+from PySide6.QtGui import QColor, QBrush, QPainter, QPainterPath, QPen, QPixmap, QTransform
 from PySide6.QtWidgets import QWidget
 
 from .edits import Edits
@@ -26,6 +26,13 @@ class ImageView(QWidget):
         self.setFocusPolicy(Qt.StrongFocus)
         self.setMinimumSize(320, 240)
         self.message = ""
+        tile = QPixmap(16, 16)
+        tile.fill(QColor("#ffffff"))
+        painter = QPainter(tile)
+        for x, y in ((0, 0), (8, 8)):
+            painter.fillRect(x, y, 8, 8, QColor("#d5d7db"))
+        painter.end()
+        self._checkerboard = QBrush(tile)
         self._image: LoadedImage | None = None
         self._edits = Edits()
         self._zoom = 1.0            # Screen pixels per image pixel.
@@ -263,6 +270,13 @@ class ImageView(QWidget):
         level = levels[index]
         fx = level.width() / levels[0].width()
         fy = level.height() / levels[0].height()
+
+        if level.hasAlphaChannel():
+            # Transparent parts would be hard to see on the dark background.
+            out_w, out_h = self._output_size()
+            painter.setBrushOrigin(self._origin)
+            painter.fillRect(QRectF(self._origin.x(), self._origin.y(), out_w * scale, out_h * scale),
+                             self._checkerboard)
 
         # Cropped source -> rotated -> shifted back to positive -> widget.
         shift = {0: (0, 0), 1: (h, 0), 2: (w, h), 3: (0, w)}[self._edits.turns]
