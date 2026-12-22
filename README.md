@@ -1,0 +1,123 @@
+<p align="center"><img src="assets/icon.png" width="128" alt="YAHV icon"></p>
+
+<h1 align="center">YAHV</h1>
+
+<p align="center"><b>Yet Another HEIC Viewer</b>: a small, fast viewer for iPhone photos on Windows.<br>
+Browse, zoom, rotate, crop and export HEIC files, with thumbnails in Explorer.</p>
+
+![YAHV showing a photo](docs/main.png)
+
+## Features
+
+- **Opens HEIC, HEIF and HIF photos** without any codec from the Microsoft Store.
+- **Browse a folder** with the arrow keys, in the same order as Windows Explorer. The next and
+  previous photos are loaded ahead of time.
+- **Zoom** with the mouse wheel around the cursor, fit to the window or view the actual size.
+- **Rotate** left or right.
+- **Crop** with handles, rule-of-thirds guides and the size in pixels.
+- **Undo** each edit, or reset them all. Your original files are never modified.
+- **Export** to JPEG or PNG at full resolution.
+- **Accurate colors**: the wide-gamut colors of iPhone photos are converted for display and kept in
+  exported files.
+- **"Open with" menu**: optional integration with Windows Explorer.
+- **Thumbnails in Explorer**: optional, whatever program opens your HEIC files.
+- **Portable**: a single `YAHV.exe`, nothing to install.
+- **Private**: works offline and sends nothing anywhere.
+
+| Crop | Rotate |
+| --- | --- |
+| ![Cropping a photo](docs/crop.png) | ![A rotated photo](docs/rotate.png) |
+
+## Install
+
+YAHV needs 64-bit Windows 10 or later.
+
+1. Download `YAHV.exe` from the [Releases](../../releases) page.
+2. Put it wherever you like, for example `C:\Tools`, and run it. It takes about two seconds to start.
+
+The program is not signed, so Windows SmartScreen may show a warning the first time.
+
+### Add it to the "Open with" menu
+
+Choose **Tools > Add to Windows "Open with" menu**. You can then right-click a HEIC file and pick
+**Open with > YAHV**. To make it the default, pick *Choose another app* and tick *Always use this app*.
+
+### Show thumbnails in Explorer
+
+Choose **Tools > Show HEIC thumbnails in Explorer**. Folders you already visited may keep their old
+icons: press `F5`, sign in again, or clear *Thumbnails* in Windows *Disk Cleanup*.
+
+Explorer needs a permanent copy of the thumbnail component, so YAHV places it in
+`%LOCALAPPDATA%\YAHV`. After you update YAHV, choose this entry again to update the copy.
+
+### Move or uninstall
+
+Both options are off until you choose them, only affect the current Windows user and need no
+administrator rights.
+
+- **Move**: if you use the "Open with" menu, choose its entry again from the new location.
+- **Uninstall**: turn both options off in the **Tools** menu, then delete `YAHV.exe`. Explorer may
+  still be using one small file in `%LOCALAPPDATA%\YAHV`: you can delete that folder after you sign
+  in again. Window preferences are kept in the registry, under `HKEY_CURRENT_USER\Software\YAHV`.
+
+Scripts can use these switches: `--register`, `--unregister`, `--register-thumbnails` and
+`--unregister-thumbnails`.
+
+## Shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Open a photo (or drop a file or folder on the window) | `Ctrl+O` |
+| Previous / next photo | `Left` / `Right`, `Page Up` / `Page Down` |
+| Zoom in / out | `+` / `-`, mouse wheel |
+| Fit to window / actual size | `0` / `1`, double-click |
+| Move around a zoomed photo | Drag with the mouse |
+| Rotate left / right | `L` / `R` |
+| Crop (`Enter` applies, `Esc` cancels) | `C` |
+| Undo / reset all edits | `Ctrl+Z` / `Ctrl+R` |
+| Export as JPEG or PNG | `Ctrl+S` |
+| Full screen | `F11` |
+
+## Good to know
+
+- Edits are kept in memory until you close the program. Export the photo to keep them.
+- Exported files keep the photo details, **including the GPS location**. Think about it before you
+  share them. JPEG quality is 95.
+- Only the still image of an iPhone Live Photo is shown.
+
+## Build from source
+
+You need Windows, Python 3.12 and the Visual Studio Build Tools with the *Desktop development with
+C++* workload (for the thumbnail DLL).
+
+```powershell
+.\build.ps1   # Creates dist\YAHV.exe
+```
+
+The first build creates the `.venv` environment. You can then run the program from source, and the
+tests:
+
+```powershell
+.venv\Scripts\python main.py photo.heic
+.venv\Scripts\python -m unittest discover tests
+```
+
+| File | Role |
+| --- | --- |
+| `yahv/window.py` | Main window, navigation, dialogs |
+| `yahv/view.py` | Image display, zoom, crop selection |
+| `yahv/edits.py` | Rotation and crop calculations |
+| `yahv/imaging.py` | HEIC decoding, JPEG and PNG export |
+| `yahv/shell.py` | "Open with" and thumbnail registration |
+| `native/thumbnails.cpp` | Explorer thumbnail DLL |
+| `tools/make_icon.py` | Draws the application icon |
+
+GitHub Actions tests and builds every change. To publish a release, update the version in
+`yahv/__init__.py`, then push a tag such as `v1.0.0`.
+
+## License
+
+[GPL-3.0](LICENSE). YAHV is built with [Qt for Python](https://doc.qt.io/qtforpython-6/) (LGPL),
+[Pillow](https://python-pillow.org) and [pillow-heif](https://github.com/bigcat88/pillow_heif), whose
+Windows packages include libheif, libde265 (LGPL) and x265 (GPL). The photos in the screenshots are
+computer-generated.

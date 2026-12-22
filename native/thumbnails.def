@@ -1,0 +1,4 @@
+LIBRARY YAHVThumbnails
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
