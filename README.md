@@ -2,11 +2,21 @@
 
 <h1 align="center">YAHV</h1>
 
-<p align="center"><b>Yet Another HEIC Viewer</b>: a small, fast viewer for iPhone photos on Windows.<br>
-Browse, zoom, rotate, crop and export HEIC files and all common image formats, with HEIC thumbnails
-in Explorer.</p>
+<p align="center"><b>Yet Another HEIC Viewer: a free, portable HEIC viewer for Windows.</b><br>
+Open iPhone photos, see their thumbnails in Explorer, crop them and convert them to JPEG or PNG.<br>
+One <code>.exe</code>, nothing to install, no codec to buy.</p>
 
-![YAHV showing a photo](docs/main.png)
+<p align="center">
+<a href="https://github.com/sdamasoc/yahv/releases/latest"><img src="https://img.shields.io/github/v/release/sdamasoc/yahv" alt="Latest version"></a>
+<a href="https://github.com/sdamasoc/yahv/actions/workflows/build.yml"><img src="https://github.com/sdamasoc/yahv/actions/workflows/build.yml/badge.svg?branch=main" alt="Build status"></a>
+<a href="LICENSE"><img src="https://img.shields.io/github/license/sdamasoc/yahv" alt="License"></a>
+</p>
+
+<h3 align="center"><a href="https://github.com/sdamasoc/yahv/releases/latest/download/YAHV.exe">Download YAHV.exe</a></h3>
+
+<p align="center">64-bit Windows 10 or later</p>
+
+![YAHV browsing, zooming, rotating and cropping photos](docs/demo.gif)
 
 ## Features
 
@@ -28,18 +38,30 @@ in Explorer.</p>
 - **Updates itself**, with your consent, when a new version is published.
 - **Private**: works offline and never sends your photos or any personal data.
 
-| Crop | Rotate |
-| --- | --- |
-| ![Cropping a photo](docs/crop.png) | ![A rotated photo](docs/rotate.png) |
+| View | Crop | Rotate |
+| --- | --- | --- |
+| ![YAHV showing a photo](docs/main.png) | ![Cropping a photo](docs/crop.png) | ![A rotated photo](docs/rotate.png) |
 
 ## Install
 
 YAHV needs 64-bit Windows 10 or later.
 
-1. Download `YAHV.exe` from the [Releases](../../releases) page.
+1. Download [`YAHV.exe`](https://github.com/sdamasoc/yahv/releases/latest/download/YAHV.exe), or pick
+   a version on the [Releases](https://github.com/sdamasoc/yahv/releases) page.
 2. Put it wherever you like, for example `C:\Tools`, and run it. It takes about two seconds to start.
 
-The program is not signed, so Windows SmartScreen may show a warning the first time.
+### "Windows protected your PC"
+
+YAHV is not signed with a paid certificate, so Windows SmartScreen may show this warning the first
+time. To run it anyway, choose **More info > Run anyway**.
+
+You do not have to take the file on trust: GitHub builds it in public from the
+[source code](https://github.com/sdamasoc/yahv/actions), and the release page shows its SHA-256. This
+command must give the same value:
+
+```powershell
+Get-FileHash YAHV.exe
+```
 
 ### Add it to the "Open with" menu
 
@@ -133,9 +155,15 @@ tests:
 | `yahv/shell.py` | "Open with" and thumbnail registration |
 | `native/thumbnails.cpp` | Explorer thumbnail DLL |
 | `tools/make_icon.py` | Draws the application icon |
+| `tools/make_media.py` | Records the demo and draws the image for shared links |
 
 GitHub Actions tests and builds every change. To publish a release, update the version in
 `yahv/__init__.py`, then push a tag such as `v1.2.0`.
+
+## Feedback
+
+Found a bug or missing something? [Open an issue](https://github.com/sdamasoc/yahv/issues). If YAHV is
+useful to you, a star helps other people find it.
 
 ## License
 
