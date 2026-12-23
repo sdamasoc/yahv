@@ -63,6 +63,10 @@ command must give the same value:
 Get-FileHash YAHV.exe
 ```
 
+The release page also offers the MD5, in `YAHV.exe.md5`. Add `-Algorithm MD5` to the command to compare
+it. Prefer the SHA-256 when you can: MD5 finds a damaged download, but is too weak to prove that nobody
+tampered with a file.
+
 ### Add it to the "Open with" menu
 
 Choose **Tools > Add to Windows "Open with" menu**. You can then right-click a picture in any supported format and pick
